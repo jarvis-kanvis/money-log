@@ -1,0 +1,11 @@
+{
+  "name": "money-log",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "tests/all.sh"
+  },
+  "devDependencies": {
+    "playwright": "1.65.2"
+  }
+}

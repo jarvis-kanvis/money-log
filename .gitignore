@@ -1,0 +1,11 @@
+# This repo is public. Nothing with real balances, and no secret, may be committed.
+BRIEF*.md
+shots/
+setup-code*
+seed*.json
+*-latest.json
+secret
+node_modules/
+tests/out/
+.DS_Store
+__pycache__/
