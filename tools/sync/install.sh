@@ -10,7 +10,7 @@ SRC="$(cd "$(dirname "$0")" && pwd)"; DIR="$HOME/money-sync"; PORT=8796; AGENTS=
 for c in cloudflared gh; do command -v $c >/dev/null || { echo "Missing $c: brew install $c"; exit 1; }; done
 REPO="$(git -C "$SRC" remote get-url origin | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
 mkdir -p "$DIR/history" "$HOME/Library/Logs"
-install -m 700 "$SRC/receiver.py" "$SRC/tunnel.py" "$SRC/summarize.py" "$DIR/"
+install -m 700 "$SRC/receiver.py" "$SRC/tunnel.py" "$SRC/summarize.py" "$SRC/add-entry.py" "$DIR/"
 [ -s "$DIR/secret" ] || /usr/bin/python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$DIR/secret"
 agent() { # label, script, log name
   local plist="$AGENTS/$1.plist"

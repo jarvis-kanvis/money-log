@@ -1,7 +1,7 @@
 "use strict";
 /* Money Log: single-page PWA, no build step. core.js has the maths, sync.js the Coach sync, this file storage and screens.
    The one rule it serves: end every month with at least what it started with. */
-const APP_V = "1.0.0";
+const APP_V = "1.1.0";
 const KEY = "moneylog.v1", UIKEY = "moneylog.ui";
 // Safety copies, never sent anywhere: the last good log (refreshed on every open) and anything that couldn't be read.
 const BAK = "moneylog.v1.backup", BAD = "moneylog.v1.unreadable";
@@ -28,13 +28,18 @@ function load() {
 function save(replacing) { // every write of the log goes through here
   const raw = lsGet(KEY), cur = raw == null ? null : parse(raw);
   if (raw && !cur) lsPut(BAD, raw);
-  if (cur && Array.isArray(cur.tx) && replacing !== true) { // one action removes at most one transaction; if more would vanish, something is wrong, so they stay
-    const have = new Set(S.tx.map(t => t.id)), gone = cur.tx.filter(t => !have.has(t.id));
-    if (gone.length > 1) { lsPut(BAK, raw); S.tx.push(...gone) }
+  if (cur && Array.isArray(cur.tx) && replacing !== true) { // one action removes at most one entry; if more would vanish, something is wrong, so they stay
+    ["tx", "owed"].forEach(k => { const have = new Set(S[k].map(t => t.id)), gone = (cur[k] || []).filter(t => !have.has(t.id)); if (gone.length > 1) { lsPut(BAK, raw); S[k].push(...gone) } });
     if (cur.open && !S.open) S.open = cur.open;
   }
+  stamp(S, cur && migrate(cur), Date.now());
   if (!lsPut(KEY, JSON.stringify(S))) toast("Couldn't save: this phone's storage is full");
   render(); syncSoon();
+}
+function takeMerged(d) { // what sync worked out: stored as it is, without new times
+  if (JSON.stringify(d) === JSON.stringify(S)) return;
+  S = d; if (!lsPut(KEY, JSON.stringify(S))) toast("Couldn't save: this phone's storage is full");
+  render();
 }
 function saveUI() { lsPut(UIKEY, JSON.stringify(UI)) }
 addEventListener("storage", e => { // open twice: take over what the other one saved instead of writing over it
@@ -47,7 +52,10 @@ async function importBackup(file) {
   let d = null; try { d = parse(await file.text()); if (d && d.data) d = d.data } catch (e) { }
   if (!isBackup(d)) { toast("That file isn't a Money Log backup"); return }
   d = migrate(d); const was = JSON.stringify(S), count = x => `${x.tx.length} transaction${x.tx.length === 1 ? "" : "s"}`;
-  const done = msg => { save(true); closeSheet(); toast(msg, ["Undo", () => { S = migrate(JSON.parse(was)); save(true) }]) };
+  const done = msg => {
+    save(true); closeSheet(); const had = new Set(S.tx.concat(S.owed).map(x => x.id));
+    toast(msg, ["Undo", () => { const since = k => S[k].filter(x => !had.has(x.id)), a = since("tx"), b = since("owed"); S = migrate(JSON.parse(was)); S.tx.push(...a); S.owed.push(...b); save(true) }]); // what sync brought in meanwhile stays
+  };
   const replace = () => { lsPut(BAK, was); S = d; done(`Backup imported: ${count(d)}`) };
   if (!size(S)) return replace();
   openSheet(`<h2>Import this backup?</h2><p class="sub">The file has ${count(d)}. This phone has ${count(S)}.</p><button class="btn" id="imerge">Add what's missing here</button><button class="btn ghost" id="irep">Replace everything on this phone</button><button class="btn quiet" id="icancel">Keep what I have</button>`, q => {
@@ -327,7 +335,7 @@ const Settings = {
     const th = UI.theme || "auto", row = (id, a, v = "", extra = "") => `<button class="lrow" id="${id}"><span class="main"><b>${a}</b></span><span class="val num" ${extra}>${v}</span>${I.chev}</button>`;
     return `${topbar("Settings", 1)}<div class="pad"><h2 class="sec">Look</h2><div class="seg" role="radiogroup" aria-label="Look">${[["auto", "Automatic"], ["light", "Light"], ["dark", "Dark"]].map(([k, l]) => `<button role="radio" data-th="${k}" class="${k === th ? "on" : ""}" aria-checked="${k === th}">${l}</button>`).join("")}</div>
       <h2 class="sec">Balance</h2><div class="list in">${row("sfix", "Match my real balance", rs(thisMonth(rollup(S, today()), today()).closing))}${row("sopen", "Starting balance", rs(S.open.amt))}</div>
-      <h2 class="sec">Coach sync</h2><div class="list in">${row("ssync", "Send my log to my Mac mini", "", "data-synclabel")}</div>
+      <h2 class="sec">Coach sync</h2><div class="list in">${row("ssync", "Sync with my Mac mini", "", "data-synclabel")}</div>
       <h2 class="sec">Backup</h2><div class="list in"><button class="lrow" id="exp"><span class="main"><b>Export a backup file</b></span></button><button class="lrow" id="imp"><span class="main"><b>Import a backup file</b></span></button></div><input type="file" id="file" accept="application/json,.json" hidden>
       <p class="foot">Your data lives on this phone. Money Log ${APP_V}</p></div>`;
   },
@@ -352,11 +360,11 @@ function wireCode(q, id, used) {
   i.oninput = () => { const j = readSetup(i.value); if (!j) { if (!i.value.trim()) { e.textContent = ""; i.removeAttribute("aria-invalid") } return } i.value = ""; e.textContent = ""; i.blur(); used(useSetup(j)) };
   i.onblur = () => { if (i.value.trim() && !readSetup(i.value)) { e.textContent = "That code is incomplete. Copy the whole line, starting with ML1."; i.setAttribute("aria-invalid", "true") } };
 }
-const sendNow = async () => { if (!syncReady()) return; const r = await syncNow(); if (r.ok && !r.kept) toast("Sent to your Mac mini") };
+const sendNow = async () => { if (!syncReady()) return; const r = await syncNow(); if (r.ok) toast("In sync with your Mac mini") };
 const Sync = {
-  html: () => `${topbar("Coach sync", 1)}<div class="pad"><p class="sub">Sends your full log to your own Mac mini when something changes. It travels encrypted through a Cloudflare link and is stored only on the mini.</p>
-    <button class="lrow" id="synctg" role="switch" aria-checked="${!!syncCfg().on}"><span class="main"><b>Send my log to my Mac mini</b></span><i class="sw"></i></button><div data-syncstat role="status"></div>
-    ${codeField("sycode")}<button class="btn" id="syncgo">Send now</button><p class="foot">It sends while the app is open or as you leave it. iPhones don't let a web app send while it's closed.</p></div>`,
+  html: () => `${topbar("Coach sync", 1)}<div class="pad"><p class="sub">Keeps your log the same here and on your own Mac mini. Changes go both ways: what you log here goes there, and what Azmuth logs there shows up here. It travels encrypted through a Cloudflare link and is stored only on the mini.</p>
+    <button class="lrow" id="synctg" role="switch" aria-checked="${!!syncCfg().on}"><span class="main"><b>Sync with my Mac mini</b></span><i class="sw"></i></button><div data-syncstat role="status"></div>
+    ${codeField("sycode")}<button class="btn" id="syncgo">Sync now</button><p class="foot">It syncs when you open the app, and sends as you leave it. iPhones don't let a web app sync while it's closed.</p></div>`,
   init(q) {
     q("#synctg").onclick = () => { const c = syncCfg(); c.on = !c.on; delete c.err; saveUI(); render(); sendNow() };
     wireCode(q, "sycode", () => { render(); sendNow() }); q("#syncgo").onclick = sendNow;
